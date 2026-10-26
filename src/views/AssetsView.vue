@@ -4,8 +4,12 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api.js'
 
 const props = defineProps({
-  toast: { type: Function, required: true }
+  toast: { type: Function, required: true },
+  role: { type: String, default: '' }
 })
+
+// 普通用户：只读台账，IP 与密码由服务端脱敏（不下发），前端展示"已隐藏"
+const readOnly = computed(() => props.role === 'user')
 
 const STATUS = ['在用', '闲置', '维修', '报废']
 const TYPE_SUGGEST = ['显示器', '工控机', '工作站', '服务器', '笔记本', '台式机', '网络设备', '其他']
@@ -299,15 +303,22 @@ async function doImport() {
       <div>
         <span class="eyebrow"><i></i>ASSETS</span>
         <h1>资产设备管理</h1>
-        <div class="sub">设备台账 · 类型 / 使用人 / 项目 / 凭据 · 保存在中心节点 assets.json（不入库）</div>
+        <div class="sub">{{ readOnly
+          ? '设备台账 · 普通用户只读视图（IP 与密码已隐藏，如需完整信息请联系管理员）'
+          : '设备台账 · 类型 / 使用人 / 项目 / 凭据 · 保存在中心节点 assets.json（不入库）' }}</div>
       </div>
-      <div style="display:flex;gap:8px">
+      <div v-if="!readOnly" style="display:flex;gap:8px">
         <button class="btn ghost sm" @click="openImport"><span>导入</span></button>
         <button class="btn ghost sm" :disabled="!filtered.length" @click="exportCsv"><span>导出 CSV</span></button>
         <button class="btn sm" @click="openAdd">
           <span>新增设备</span>
           <span class="ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
         </button>
+      </div>
+      <div v-else style="display:flex;gap:8px;align-items:center">
+        <span class="chip" style="color:var(--warn);background:rgba(245,158,11,.12);border-color:transparent">
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" style="vertical-align:-1px;margin-right:4px"><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" stroke="currentColor" stroke-width="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7" stroke="currentColor" stroke-width="1.4"/></svg>只读 · 凭据已脱敏
+        </span>
       </div>
     </div>
 
@@ -362,7 +373,7 @@ async function doImport() {
           <thead>
             <tr>
               <th>状态</th><th>类型</th><th>型号</th><th>使用人</th><th>所属项目</th><th>项目工号</th>
-              <th>对应 IP</th><th>登录用户</th><th>密码</th><th>备注</th><th style="text-align:right">操作</th>
+              <th>对应 IP</th><th>登录用户</th><th>密码</th><th>备注</th><th v-if="!readOnly" style="text-align:right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -373,17 +384,21 @@ async function doImport() {
               <td>{{ a.user || '—' }}</td>
               <td>{{ a.project || '—' }}</td>
               <td class="mono">{{ a.project_no || '—' }}</td>
-              <td class="mono">{{ a.ip || '—' }}</td>
+              <td class="mono">
+                <template v-if="readOnly"><span class="dim" title="普通用户无权查看 IP">已隐藏</span></template>
+                <template v-else>{{ a.ip || '—' }}</template>
+              </td>
               <td class="mono">{{ a.username || '—' }}</td>
               <td>
-                <template v-if="a.password">
+                <template v-if="readOnly"><span class="dim" title="普通用户无权查看密码">已隐藏</span></template>
+                <template v-else-if="a.password">
                   <span class="mono" style="cursor:pointer" @click="togglePw(a.id)">{{ shown[a.id] ? a.password : '••••••••' }}</span>
                   <button class="iact" style="margin-left:6px;padding:1px 8px" @click="copy(a.password, '密码')">{{ shown[a.id] ? '隐藏' : '复制' }}</button>
                 </template>
                 <template v-else>—</template>
               </td>
               <td class="dim">{{ a.note || '—' }}</td>
-              <td style="text-align:right;white-space:nowrap">
+              <td v-if="!readOnly" style="text-align:right;white-space:nowrap">
                 <button class="iact" @click="openEdit(a)">编辑</button>
                 <button class="iact del" style="margin-left:6px" @click="confirmDel(a)">删除</button>
               </td>

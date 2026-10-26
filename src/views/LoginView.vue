@@ -13,8 +13,8 @@ async function doLogin() {
   err.value = ''
   loading.value = true
   try {
-    await api('/api/login', { username: username.value.trim(), password: password.value })
-    emit('success')
+    const j = await api('/api/login', { username: username.value.trim(), password: password.value })
+    emit('success', j.role || '')
   } catch (e) {
     err.value = e.message
   } finally {
@@ -33,8 +33,9 @@ async function doLogin() {
         <div class="field" style="margin-bottom:14px">
           <label>用户名</label>
           <input
+            id="login-user"
             v-model="username"
-            class="inp" placeholder="管理员账号" autocomplete="username"
+            class="inp" placeholder="管理员或普通用户账号" autocomplete="username"
             @keydown.enter="doLogin"
           >
         </div>

@@ -1,6 +1,6 @@
 <script setup>
 /** 根组件：认证门 + 导航 + 视图切换 + Toast */
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from './api.js'
 import LoginView from './views/LoginView.vue'
 import DashboardView from './views/DashboardView.vue'
@@ -21,9 +21,20 @@ const NAV = [
   { id: 'machines', label: '机器管理' },
   { id: 'assets', label: '资产管理' },
   { id: 'users', label: '用户管理' },
-  { id: 'admins', label: '管理员' },
+  { id: 'admins', label: '账号管理' },
   { id: 'audit', label: '操作审计' }
 ]
+
+// 普通用户（role=user）仅可见：集群总览 + 资产管理（只读、IP/密码脱敏）
+const myRole = ref('')   // 登录响应立即回填，避免轮询间隙导航闪现
+const effRole = computed(() => state.value?.role || myRole.value)
+const navShown = computed(() =>
+  effRole.value === 'user' ? NAV.filter(n => ['dash', 'assets'].includes(n.id)) : NAV
+)
+// 角色切换/收回权限后，若当前视图不可见则回落到总览
+watch(navShown, list => {
+  if (authed.value && !list.some(n => n.id === currentView.value)) currentView.value = 'dash'
+}, { immediate: false })
 
 function showToast(msg, ok = true) {
   toast.show = true
@@ -39,7 +50,8 @@ async function poll() {
   } catch { /* 401 → 事件处理 */ }
 }
 
-async function enterMain() {
+async function enterMain(role = '') {
+  myRole.value = role || ''
   authed.value = true
   await poll()
 }
@@ -51,17 +63,23 @@ function switchView(id) {
 async function logout() {
   try { await api('/api/logout', {}) } catch {}
   authed.value = false
+  myRole.value = ''
+  state.value = null
+  currentView.value = 'dash'
 }
 
 function onUnauthorized() {
   authed.value = false
+  myRole.value = ''
+  state.value = null
 }
 
 onMounted(async () => {
   window.addEventListener('gpuc:unauthorized', onUnauthorized)
   try {
-    await api('/api/state')
-    await enterMain()
+    const j = await api('/api/state')
+    myRole.value = j.role || ''
+    await enterMain(myRole.value)
   } catch {
     authed.value = false
   }
@@ -97,18 +115,18 @@ onUnmounted(() => {
       </div>
       <div class="seg">
         <button
-          v-for="n in NAV" :key="n.id"
+          v-for="n in navShown" :key="n.id"
           :class="{ on: currentView === n.id }"
           @click="switchView(n.id)"
         >{{ n.label }}</button>
       </div>
-      <button class="logout" :title="'当前登录：' + (state?.me || '')" @click="logout"><span v-if="state?.me" style="margin-right:6px">{{ state.me }}</span>退出</button>
+      <button class="logout" :title="'当前登录：' + (state?.me || '')" @click="logout"><span v-if="state?.me" style="margin-right:6px">{{ state.me }}{{ effRole === 'user' ? ' · 普通用户' : '' }}</span>退出</button>
     </nav>
 
     <KeepAlive>
       <DashboardView v-if="currentView === 'dash'" :state="state" :on-refresh="poll" :toast="showToast" />
       <MachinesView v-else-if="currentView === 'machines' && state" :machines="state.machines" :toast="showToast" :on-refresh="poll" />
-      <AssetsView v-else-if="currentView === 'assets'" :toast="showToast" />
+      <AssetsView v-else-if="currentView === 'assets'" :toast="showToast" :role="effRole" />
       <UsersView v-else-if="currentView === 'users' && state" :machines="state.machines" :toast="showToast" />
       <AdminsView v-else-if="currentView === 'admins' && state" :me="state.me" :toast="showToast" />
       <AuditView v-else-if="currentView === 'audit' && state" :audit="state.audit" />

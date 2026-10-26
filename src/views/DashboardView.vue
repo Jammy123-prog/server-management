@@ -49,6 +49,12 @@ function subText(m) {
   return `${online.value.length}/${machines.value.length} 台在线 · 采集间隔 ${props.state?.poll_interval}s` + (props.state?.demo ? ' · 演示模式' : '')
 }
 
+// 操作系统及版本（优先采集值；离线/未采集时回退平台名）
+function osLabel(m) {
+  const name = m.os_name || (m.os === 'windows' ? 'Windows' : 'Linux')
+  return m.os_ver ? `${name} · ${m.os_ver}` : name
+}
+
 function gpuOf(m) { return (m.gpus || [])[0] || {} }
 function memAvgPct(m) {
   const g = m.gpus || []
@@ -108,9 +114,10 @@ function whoUnique(m) {
             <span class="dot" :class="m.online ? 'on' : 'off'"></span>
             <div>
               <div class="name">{{ m.host }}</div>
-              <div class="ip">{{ m.ip }}{{ m.os === 'windows' ? ' · Windows' : '' }}{{ m.online ? '' : ' · 离线' }}</div>
+              <div class="ip">{{ m.ip }}{{ m.online ? '' : ' · 离线' }}</div>
             </div>
             <div class="spacer"></div>
+            <span class="chip" title="操作系统及版本">{{ osLabel(m) }}</span>
             <span class="chip">用户 <b>{{ (m.who || []).length }}</b></span>
             <span class="chip" :class="(m.procs || []).length ? 'hot' : ''">占卡 <b>{{ (m.procs || []).length }}</b></span>
           </div>

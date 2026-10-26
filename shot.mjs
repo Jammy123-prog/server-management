@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-const [url, password, outPng, vw = '1440', vh = '2400', clickSel = ''] = process.argv.slice(2)
+const [url, password, outPng, vw = '1440', vh = '2400', clickSel = '', username = 'admin'] = process.argv.slice(2)
 const PORT = 9333
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 
@@ -73,7 +73,7 @@ async function main() {
     await send('Page.navigate', { url })
     await sleep(2500)
 
-    // 自动登录（轮询等待登录框出现，触发 Vue v-model）
+    // 自动登录（轮询等待登录框出现，触发 Vue v-model；对渲染竞争做重试，值稳定后再点击）
     const r1 = await evalJs(`new Promise(res => {
       let n = 0;
       const t = setInterval(() => {
@@ -81,10 +81,24 @@ async function main() {
         if (el) {
           clearInterval(t);
           const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-          set.call(el, ${JSON.stringify(password)});
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          document.querySelector('#login-btn').click();
-          res('clicked');
+          const un = document.querySelector('#login-user');
+          const wantUser = ${JSON.stringify(username)};
+          const wantPw = ${JSON.stringify(password)};
+          const fire = (node, v) => { set.call(node, v); node.dispatchEvent(new Event('input', { bubbles: true })); };
+          let tries = 0;
+          const apply = () => {
+            if (un && un.value !== wantUser) fire(un, wantUser);
+            if (el.value !== wantPw) fire(el, wantPw);
+            const userOk = !un || un.value === wantUser;
+            if (userOk && el.value === wantPw) {
+              document.querySelector('#login-btn').click();
+              res('clicked tries=' + tries + ' un=' + JSON.stringify(un && un.value));
+            } else if (++tries > 20) {
+              document.querySelector('#login-btn').click();
+              res('clicked(force) un=' + JSON.stringify(un && un.value));
+            } else setTimeout(apply, 60);
+          };
+          apply();
         } else if (++n > 60) { clearInterval(t); res('timeout url=' + location.href + ' html=' + document.body.innerHTML.slice(0, 200)); }
       }, 250);
     })`)

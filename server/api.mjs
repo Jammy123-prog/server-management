@@ -27,6 +27,7 @@ const CONFIG_PATH = path.join(ROOT, 'config.json')
 const AUDIT_PATH = path.join(ROOT, 'audit.json')
 const ADMINS_PATH = path.join(ROOT, 'admins.json')
 const ASSETS_PATH = path.join(ROOT, 'assets.json')
+const USERS_PATH = path.join(ROOT, 'users.json')   // 普通用户（只读角色）账号
 const DIST_DIR = path.join(ROOT, 'dist')
 
 // ---------------------------------------------------------------- config
@@ -230,6 +231,12 @@ LC_ALL=C df -B1 / 2>/dev/null | awk 'NR==2{print $2,$3,$5}';
 nproc;
 S1=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null); sleep 1; S2=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null);
 LC_ALL=C awk -v s1="$S1" -v s2="$S2" 'BEGIN{n1=split(s1,f1," ");n2=split(s2,f2," ");if(n1<5||n2<5){print "";exit}i1=f1[5]+f1[6];t1=0;for(j=2;j<=9;j++)t1+=f1[j];i2=f2[5]+f2[6];t2=0;for(j=2;j<=9;j++)t2+=f2[j];dt=t2-t1;di=i2-i1;if(dt>0)printf "%d",int((dt-di)*100/dt);else print ""}';
+echo '@@OS';
+P='';
+if [ -r /etc/os-release ]; then . /etc/os-release; P="$PRETTY_NAME"; fi;
+[ -n "$P" ] || P=$(uname -s 2>/dev/null);
+echo "$P";
+uname -r 2>/dev/null;
 echo '@@WHO';
 who -s 2>/dev/null;
 echo '@@END';
@@ -267,6 +274,8 @@ $d = Get-CimInstance Win32_LogicalDisk | Where-Object { $_.DeviceID -eq 'C:' }
 $dt = [math]::Round($d.Size)
 $du = $dt - [math]::Round($d.FreeSpace)
 '{0};{1};{2};{3};{4};{5}' -f $cl, $env:NUMBER_OF_PROCESSORS, $mt, $mu, $dt, $du
+echo '@@OS'
+'{0}|{1}|{2}' -f $os.Caption, $os.DisplayVersion, $os.Version
 echo '@@WHO'
 query user 2>$null
 echo '@@END'
@@ -359,8 +368,13 @@ function parsePoll(out) {
   const cpuInstRaw = sysl[4] != null ? String(sysl[4]).trim() : ''
   const cpuInst = cpuInstRaw !== '' ? parseIntSafe(cpuInstRaw) : null
 
+  // 操作系统及版本（@@OS：第一行 PRETTY_NAME，第二行内核版本）
+  const osl = (sections.OS || []).map(s => s.trim()).filter(Boolean)
+  const os_name = osl[0] || ''
+  const os_ver = osl[1] || ''
+
   return {
-    gpus, procs, who,
+    gpus, procs, who, os_name, os_ver,
     cpu: { load1: Math.round(load1 * 100) / 100, cores, used_pct: cpuInst != null ? Math.min(100, cpuInst) : (cores ? Math.min(100, Math.round(load1 * 100 / cores)) : 0) },
     mem: { total_b: memTotal, used_b: memUsed, pct: memPct },
     disk: { total_b: diskTotal, used_b: diskUsed, pct: diskPct }
@@ -425,8 +439,13 @@ function parsePollWin(out) {
     who.push({ user, tty: parts[parts.length - 5] || '-', when: parts.slice(-2).join(' '), from: '-' })
   }
 
+  // 操作系统及版本（@@OS：Caption|DisplayVersion|Version，如 Microsoft Windows 11 Pro|23H2|10.0.22631）
+  const osParts = (sections.OS || []).join('').trim().split('|').map(s => s.trim())
+  const os_name = osParts[0] || ''
+  const os_ver = osParts.slice(1).filter(Boolean).join(' · ')
+
   return {
-    gpus, procs, who,
+    gpus, procs, who, os_name, os_ver,
     cpu: { load1: Math.round((v[0] || 0) * 100) / 100, cores, used_pct: cpuPct },
     mem: { total_b: memTot, used_b: memUsed, pct: memTot ? Math.round(memUsed * 100 / memTot) : 0 },
     disk: { total_b: diskTot, used_b: diskUsed, pct: diskTot ? Math.round(diskUsed * 100 / diskTot) : 0 }
@@ -604,6 +623,21 @@ const DEMO_PROCS = [
   ['python', 'train_llm.py --epochs 50'], ['python', 'preprocess.py'],
   ['python', 'sd-webui'], ['python', 'eval.py']
 ]
+// 演示模式的 OS / 内核样例（Windows 机器用最后一组）
+const DEMO_OS = [
+  ['Ubuntu 22.04.4 LTS', '5.15.0-112-generic'],
+  ['Rocky Linux 9.4 (Blue Onyx)', '5.14.0-427.el9.x86_64'],
+  ['Ubuntu 24.04.1 LTS', '6.8.0-45-generic'],
+  ['CentOS Linux 7.9.2009 (Core)', '3.10.0-1160.el7.x86_64'],
+  ['Debian GNU/Linux 12 (bookworm)', '6.1.0-23-amd64'],
+  ['Microsoft Windows 11 Pro', '23H2 · 10.0.22631']
+]
+
+function demoOsOf(m, i) {
+  return m.os === 'windows'
+    ? DEMO_OS[DEMO_OS.length - 1]
+    : DEMO_OS[i % (DEMO_OS.length - 1)]
+}
 
 const demo = {
   util: new Map(), mem: new Map(), procs: new Map(),
@@ -613,6 +647,12 @@ const demo = {
     for (const host of state.machines.keys()) {
       this.util.set(host, 20 + (i * 13) % 60)
       this.mem.set(host, 15 + (i * 21) % 55)
+      const m = state.machines.get(host)
+      if (m) {
+        const [n, v] = demoOsOf(m, i)
+        m.os_name = n
+        m.os_ver = v
+      }
       const n = Math.floor(rnd() * 4)
       const procs = []
       for (let k = 0; k < n; k++) {
@@ -635,6 +675,12 @@ const demo = {
     const rnd = mulberry([...host].reduce((a, c) => a + c.charCodeAt(0), 0))
     this.util.set(host, 20 + Math.floor(rnd() * 60))
     this.mem.set(host, 15 + Math.floor(rnd() * 55))
+    const m = state.machines.get(host)
+    if (m) {
+      const [n, v] = demoOsOf(m, Math.floor(rnd() * (DEMO_OS.length - 1)))
+      m.os_name = n
+      m.os_ver = v
+    }
     const n = Math.floor(rnd() * 4)
     const procs = []
     for (let k = 0; k < n; k++) {
@@ -700,7 +746,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 
 // ---------------------------------------------------------------- auth
 
-const sessions = new Map()   // token -> { exp, name }
+const sessions = new Map()   // token -> { exp, name, role }
 let failCount = 0, failUntil = 0
 let currentActor = 'system'  // 当前请求的管理员（记入审计）
 
@@ -715,6 +761,18 @@ if (!Array.isArray(admins)) admins = []
 function saveAdmins() {
   try { fs.writeFileSync(ADMINS_PATH, JSON.stringify(admins, null, 1)) } catch (e) {
     console.error('[admins] 写入失败:', e.message)
+  }
+}
+
+// ---- 普通用户账号存储（users.json，只读角色：仅可见集群总览与资产台账，资产 IP/密码脱敏） ----
+
+let users = []
+try { users = JSON.parse(fs.readFileSync(USERS_PATH, 'utf-8')) } catch {}
+if (!Array.isArray(users)) users = []
+
+function saveUsers() {
+  try { fs.writeFileSync(USERS_PATH, JSON.stringify(users, null, 1)) } catch (e) {
+    console.error('[users] 写入失败:', e.message)
   }
 }
 
@@ -755,14 +813,23 @@ function verifyAdmin(name, given) {
   return hashAdminPw(a.salt, given) === a.hash ? a : null
 }
 
+/** 登录账号校验：先匹配管理员，再匹配普通用户；返回带 role 的账号或 null */
+function verifyAccount(name, given) {
+  const a = verifyAdmin(name, given)
+  if (a) return { account: a, role: 'admin', store: 'admins' }
+  const u = users.find(x => x.name === name)
+  if (u && hashAdminPw(u.salt, given) === u.hash) return { account: u, role: 'user', store: 'users' }
+  return null
+}
+
 function sessionOk(req) {
   const cookie = req.headers.cookie || ''
   const m = /(?:^|;\s*)sid=([a-f0-9]+)/.exec(cookie)
-  if (!m) return false
+  if (!m) return null
   const s = sessions.get(m[1])
-  if (!s || s.exp <= Date.now()) return false
+  if (!s || s.exp <= Date.now()) return null
   currentActor = s.name
-  return true
+  return s
 }
 
 // 清理过期会话，避免多端登录后 Map 无限增长
@@ -846,15 +913,15 @@ async function handleApi(req, res, url, body) {
     const now = Date.now()
     if (now < failUntil) return sendJson(res, { error: '尝试过多，请稍后再试' }, 429)
     const username = String(body.username || '').trim()
-    const account = verifyAdmin(username, String(body.password || ''))
-    if (account) {
+    const hit = verifyAccount(username, String(body.password || ''))
+    if (hit) {
       failCount = 0
       sweepSessions()
       const token = crypto.randomBytes(24).toString('hex')
-      sessions.set(token, { exp: now + 12 * 3600 * 1000, name: account.name })
-      account.last_login = Math.floor(now / 1000)
-      saveAdmins()
-      return sendJson(res, { ok: true, name: account.name }, 200, {
+      sessions.set(token, { exp: now + 12 * 3600 * 1000, name: hit.account.name, role: hit.role })
+      hit.account.last_login = Math.floor(now / 1000)
+      if (hit.store === 'admins') saveAdmins(); else saveUsers()
+      return sendJson(res, { ok: true, name: hit.account.name, role: hit.role }, 200, {
         'Set-Cookie': `sid=${token}; HttpOnly; Path=/; SameSite=Strict`
       })
     }
@@ -863,7 +930,11 @@ async function handleApi(req, res, url, body) {
     return sendJson(res, { error: '用户名或密码错误' }, 401)
   }
 
-  if (!sessionOk(req)) return sendJson(res, { error: 'unauthorized' }, 401)
+  const sess = sessionOk(req)
+  if (!sess) return sendJson(res, { error: 'unauthorized' }, 401)
+  // RBAC：普通用户（role=user）仅可查看集群总览与资产台账（脱敏）；其余操作一律 403
+  const isAdmin = sess.role !== 'user'
+  const forbidden = () => sendJson(res, { error: '需要管理员权限，普通用户仅可查看集群总览与资产设备' }, 403)
 
   if (req.method === 'POST' && pathname === '/api/logout') {
     const m = /(?:^|;\s*)sid=([a-f0-9]+)/.exec(req.headers.cookie || '')
@@ -874,12 +945,14 @@ async function handleApi(req, res, url, body) {
   // ---- 管理员管理 ----
 
   if (req.method === 'GET' && pathname === '/api/admins') {
+    if (!isAdmin) return forbidden()
     return sendJson(res, {
       admins: admins.map(a => ({ name: a.name, created: a.created, last_login: a.last_login }))
     })
   }
 
   if (req.method === 'POST' && pathname === '/api/admins/add') {
+    if (!isAdmin) return forbidden()
     const name = String(body.username || '').trim()
     const password = String(body.password || '')
     if (!USERNAME_RE.test(name)) return sendJson(res, { error: '用户名不合法（字母开头，可含数字和 _ -）' }, 400)
@@ -896,6 +969,7 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'POST' && pathname === '/api/admins/delete') {
+    if (!isAdmin) return forbidden()
     const name = String(body.username || '').trim()
     if (!admins.some(a => a.name === name)) return sendJson(res, { error: '管理员不存在' }, 400)
     if (name === currentActor) return sendJson(res, { error: '不能删除当前登录的自己' }, 400)
@@ -907,9 +981,46 @@ async function handleApi(req, res, url, body) {
     return sendJson(res, { ok: true })
   }
 
+  // ---- 普通用户（只读角色）管理：users.json，登录后仅见总览与资产（IP/密码脱敏） ----
+
+  if (req.method === 'GET' && pathname === '/api/accounts') {
+    if (!isAdmin) return forbidden()
+    return sendJson(res, {
+      accounts: users.map(u => ({ name: u.name, created: u.created, last_login: u.last_login }))
+    })
+  }
+
+  if (req.method === 'POST' && pathname === '/api/accounts/add') {
+    if (!isAdmin) return forbidden()
+    const name = String(body.username || '').trim()
+    const password = String(body.password || '')
+    if (!USERNAME_RE.test(name)) return sendJson(res, { error: '用户名不合法（字母开头，可含数字和 _ -）' }, 400)
+    if (password.length < 6) return sendJson(res, { error: '密码至少 6 位' }, 400)
+    if (admins.some(a => a.name === name) || users.some(u => u.name === name)) {
+      return sendJson(res, { error: `账号「${name}」已存在（管理员或普通用户中重名）` }, 400)
+    }
+    const salt = crypto.randomBytes(8).toString('hex')
+    users.push({ name, salt, hash: hashAdminPw(salt, password), created: Math.floor(Date.now() / 1000), last_login: 0 })
+    saveUsers()
+    auditAdd('viewer_add', name, [], true)
+    return sendJson(res, { ok: true })
+  }
+
+  if (req.method === 'POST' && pathname === '/api/accounts/delete') {
+    if (!isAdmin) return forbidden()
+    const name = String(body.username || '').trim()
+    if (!users.some(u => u.name === name)) return sendJson(res, { error: '普通用户不存在' }, 400)
+    users = users.filter(u => u.name !== name)
+    revokeSessionsOf(name)
+    saveUsers()
+    auditAdd('viewer_delete', name, [], true)
+    return sendJson(res, { ok: true })
+  }
+
   // ---- 机器管理（网页增删，自动持久化到 config.json，立即生效） ----
 
   if (req.method === 'POST' && pathname === '/api/machines/add') {
+    if (!isAdmin) return forbidden()
     const host = String(body.host || '').trim()
     const ip = String(body.ip || '').trim()
     const os = body.os === 'windows' ? 'windows' : 'linux'
@@ -941,6 +1052,7 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'POST' && pathname === '/api/machines/remove') {
+    if (!isAdmin) return forbidden()
     const host = String(body.host || '').trim()
     if (!state.machines.has(host)) return sendJson(res, { error: '机器不存在' }, 400)
     state.machines.delete(host)
@@ -952,6 +1064,7 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'POST' && pathname === '/api/machines/test') {
+    if (!isAdmin) return forbidden()
     const ip = String(body.ip || '').trim()
     const sshUser = String(body.ssh_user || '').trim()
     if (!ADDR_RE.test(ip)) return sendJson(res, { error: 'IP / 主机名不合法' }, 400)
@@ -983,10 +1096,18 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'GET' && pathname === '/api/assets') {
+    // 普通用户：敏感凭据不下发（参考 GitHub Secrets / AWX 凭据的设计——服务端永不回传）
+    if (!isAdmin) {
+      return sendJson(res, {
+        masked: true,
+        assets: assets.map(a => ({ ...a, ip: '', password: '' }))
+      })
+    }
     return sendJson(res, { assets })
   }
 
   if (req.method === 'POST' && pathname === '/api/assets/save') {
+    if (!isAdmin) return forbidden()
     const clean = sanitizeAsset(body)
     const now = Math.floor(Date.now() / 1000)
     const id = String(body.id || '').trim()
@@ -1006,6 +1127,7 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'POST' && pathname === '/api/assets/delete') {
+    if (!isAdmin) return forbidden()
     const id = String(body.id || '').trim()
     const it = assets.find(a => a.id === id)
     if (!it) return sendJson(res, { error: '资产不存在' }, 400)
@@ -1016,6 +1138,7 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'POST' && pathname === '/api/assets/import') {
+    if (!isAdmin) return forbidden()
     const items = Array.isArray(body.items) ? body.items : []
     if (!items.length) return sendJson(res, { error: '导入内容为空' }, 400)
     if (items.length > 500) return sendJson(res, { error: '单次最多导入 500 条' }, 400)
@@ -1033,6 +1156,7 @@ async function handleApi(req, res, url, body) {
   // ---- 密码引导：用一次密码登录目标机器，自动装好免密通道（gpuops + 公钥 + 受限 sudo） ----
 
   if (req.method === 'POST' && pathname === '/api/machines/bootstrap') {
+    if (!isAdmin) return forbidden()
     const host = String(body.host || '').trim()
     const username = String(body.username || '').trim()
     const password = String(body.password || '')
@@ -1097,12 +1221,15 @@ async function handleApi(req, res, url, body) {
       poll_interval: CFG.poll_interval,
       demo: !!CFG.demo_mode,
       me: currentActor,
+      role: isAdmin ? 'admin' : 'user',
       machines,
-      audit: state.audit.slice(0, 60)
+      // 操作审计仅管理员可见
+      audit: isAdmin ? state.audit.slice(0, 60) : []
     })
   }
 
   if (req.method === 'GET' && pathname === '/api/users') {
+    if (!isAdmin) return forbidden()
     const out = {}
     for (const m of state.machines.values()) {
       out[m.host] = m.os === 'windows'
@@ -1116,6 +1243,7 @@ async function handleApi(req, res, url, body) {
     .filter(h => { const m = state.machines.get(h); return m && m.os !== 'windows' })
 
   if (req.method === 'POST' && pathname === '/api/users/add') {
+    if (!isAdmin) return forbidden()
     const username = String(body.username || '').trim()
     const password = String(body.password || '')
     const hosts = hostList(body.hosts)
@@ -1136,6 +1264,7 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'POST' && pathname === '/api/users/passwd') {
+    if (!isAdmin) return forbidden()
     const username = String(body.username || '').trim()
     const password = String(body.password || '')
     const hosts = hostList(body.hosts)
@@ -1156,6 +1285,7 @@ async function handleApi(req, res, url, body) {
   }
 
   if (req.method === 'POST' && pathname === '/api/users/delete') {
+    if (!isAdmin) return forbidden()
     const username = String(body.username || '').trim()
     const hosts = hostList(body.hosts)
     if (!username || !hosts.length) return sendJson(res, { error: '参数缺失' }, 400)
@@ -1219,7 +1349,7 @@ async function main() {
     console.log('─'.repeat(56))
     console.log('  GPU Ops Center API 已启动')
     console.log(`  监听     http://${host === '0.0.0.0' ? '0.0.0.0' : host}:${port}/`)
-    console.log(`  管理员   ${admins.map(a => a.name).join('、')}（admins.json，可在网页"管理员"页维护）`)
+    console.log(`  账号     管理员 ${admins.length} 名（admins.json）、普通用户 ${users.length} 名（users.json）`)
     console.log(`  采集     ${CFG.demo_mode ? '演示模式' : `SSH 轮询，间隔 ${CFG.poll_interval}s`}`)
     console.log('─'.repeat(56))
   })
