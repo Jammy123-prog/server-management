@@ -230,10 +230,9 @@ LC_ALL=C awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:/{f=$2} END{if
 LC_ALL=C df -B1 / 2>/dev/null | awk 'NR==2{print $2,$3,$5}';
 nproc;
 S1=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null); sleep 1; S2=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null);
-LC_ALL=C awk -v s1="$S1" -v s2="$S2" 'BEGIN{n1=split(s1,f1," ");n2=split(s2,f2," ");if(n1<5||n2<5){print "";exit}i1=f1[5]+f1[6];t1=0;for(j=2;j<=9;j++)t1+=f1[j];i2=f2[5]+f2[6];t2=0;for(j=2;j<=9;j++)t2+=f2[j];dt=t2-t1;di=i2-i1;if(dt>0)printf "%d",int((dt-di)*100/dt);else print ""}';
+LC_ALL=C awk -v s1="$S1" -v s2="$S2" 'BEGIN{n1=split(s1,f1," ");n2=split(s2,f2," ");if(n1<5||n2<5){print "";exit}i1=f1[5]+f1[6];t1=0;for(j=2;j<=9;j++)t1+=f1[j];i2=f2[5]+f2[6];t2=0;for(j=2;j<=9;j++)t2+=f2[j];dt=t2-t1;di=i2-i1;if(dt>0)printf "%d\n",int((dt-di)*100/dt);else print ""}';
 echo '@@OS';
-P='';
-if [ -r /etc/os-release ]; then . /etc/os-release; P="$PRETTY_NAME"; fi;
+P=$(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"');
 [ -n "$P" ] || P=$(uname -s 2>/dev/null);
 echo "$P";
 uname -r 2>/dev/null;
@@ -292,7 +291,8 @@ const parseFloatSafe = s => { const m = /-?[\d.]+/.exec(s ?? ''); return m ? par
 function parsePoll(out) {
   const sections = {}
   let cur = null
-  for (const line of out.split('\n')) {
+  // 防御：上一命令输出无换行时，段标记会粘连成 "4@@OS"，先按 @@ 切开再归段
+  for (const line of out.split('\n').flatMap(l => l.split(/(?=@@)/))) {
     if (line.startsWith('@@')) { cur = line.slice(2); sections[cur] = [] }
     else if (cur) sections[cur].push(line)
   }
@@ -385,7 +385,7 @@ function parsePoll(out) {
 function parsePollWin(out) {
   const sections = {}
   let cur = null
-  for (const line of out.replace(/\r\n/g, '\n').split('\n')) {
+  for (const line of out.replace(/\r\n/g, '\n').split('\n').flatMap(l => l.split(/(?=@@)/))) {
     if (line.startsWith('@@')) { cur = line.slice(2).trim(); sections[cur] = [] }
     else if (cur) sections[cur].push(line)
   }
@@ -1090,6 +1090,8 @@ async function handleApi(req, res, url, body) {
       ip: String(it.ip || '').trim().slice(0, 80),
       username: String(it.username || '').trim().slice(0, 80),
       password: String(it.password || '').slice(0, 120),
+      main_stream: String(it.main_stream || '').trim().slice(0, 300),
+      sub_stream: String(it.sub_stream || '').trim().slice(0, 300),
       note: String(it.note || '').trim().slice(0, 200),
       status: ASSET_STATUS.includes(it.status) ? it.status : '在用'
     }
@@ -1100,7 +1102,7 @@ async function handleApi(req, res, url, body) {
     if (!isAdmin) {
       return sendJson(res, {
         masked: true,
-        assets: assets.map(a => ({ ...a, ip: '', password: '' }))
+        assets: assets.map(a => ({ ...a, ip: '', password: '', main_stream: '', sub_stream: '' }))
       })
     }
     return sendJson(res, { assets })
@@ -1144,13 +1146,23 @@ async function handleApi(req, res, url, body) {
     if (items.length > 500) return sendJson(res, { error: '单次最多导入 500 条' }, 400)
     const now = Math.floor(Date.now() / 1000)
     if (body.wipe) assets = []   // 覆盖导入：先清空
+    // 去重：仅按 IP 判定（同一台网络设备有唯一 IP）。
+    // 无 IP 的行无法与库中记录对应同一台设备（如同一人名下多台同型号显示器），始终导入；防重复导入请用覆盖模式
+    const ipOf = a => String(a.ip || '').trim().toLowerCase()
+    const seen = new Set(assets.map(ipOf).filter(Boolean))
+    let added = 0, skipped = 0
     for (const raw of items) {
       if (!raw || typeof raw !== 'object') continue
-      assets.push({ id: 'a' + now.toString(36) + crypto.randomBytes(3).toString('hex'), ...sanitizeAsset(raw), created: now, updated: now })
+      const clean = sanitizeAsset(raw)
+      const ip = ipOf(clean)
+      if (ip && seen.has(ip)) { skipped++; continue }   // 与库中已有设备 IP 相同 → 跳过
+      if (ip) seen.add(ip)
+      assets.push({ id: 'a' + now.toString(36) + crypto.randomBytes(3).toString('hex'), ...clean, created: now, updated: now })
+      added++
     }
     const saved = saveAssets()
-    auditAdd('asset_import', `+${items.length} 条${body.wipe ? '（覆盖导入）' : ''}`, [], saved, saved ? '' : 'assets.json 写入失败（重启后丢失）')
-    return sendJson(res, { ok: saved, assets })
+    auditAdd('asset_import', `+${added} 条，跳过重复 ${skipped} 条${body.wipe ? '（覆盖导入）' : ''}`, [], saved, saved ? '' : 'assets.json 写入失败（重启后丢失）')
+    return sendJson(res, { ok: saved, assets, added, skipped })
   }
 
   // ---- 密码引导：用一次密码登录目标机器，自动装好免密通道（gpuops + 公钥 + 受限 sudo） ----

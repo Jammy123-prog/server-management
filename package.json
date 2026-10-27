@@ -1,6 +1,6 @@
 {
   "name": "gpu-ops-center",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "轻量 GPU 集群管理台 — 账号管理 / 资源监控 / 占卡总览（旁路设计）",
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "start": "node server/api.mjs"
   },
   "dependencies": {
-    "vue": "^3.4.38"
+    "vue": "^3.4.38",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.1.2",

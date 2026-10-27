@@ -13,6 +13,7 @@
   --danger:#ef4444;
   --ease:cubic-bezier(.32,.72,0,1);
   --font:'IBM Plex Sans','Avenir Next','PingFang SC','MiSans','Microsoft YaHei UI',sans-serif;
+  color-scheme:dark;   /* 原生控件（select 下拉 / 日期 / 滚动条）按深色渲染 */
 }
 *{margin:0;padding:0;box-sizing:border-box}
 html{-webkit-font-smoothing:antialiased}
@@ -203,6 +204,8 @@ button{font-family:var(--font)}
 .inp:focus{border-color:rgba(34,197,94,.55);background:rgba(34,197,94,.05);box-shadow:0 0 0 3px rgba(34,197,94,.12)}
 .inp::placeholder{color:var(--faint)}
 .inp.mono{font-family:ui-monospace,'SF Mono',monospace;font-size:13px}
+select.inp{cursor:pointer}
+select.inp option{background:#0e1430;color:var(--text)}   /* 下拉选项深色（兼容不支持 color-scheme 的浏览器） */
 .pw-wrap{display:flex;gap:8px}
 .pw-wrap .inp{flex:1}
 .gen-btn{
@@ -332,8 +335,8 @@ button{font-family:var(--font)}
 /* machine grid scroll (machines > 8 / rows > 4) */
 .bento-scroll{max-height:76vh;overflow-y:auto;padding-right:8px}
 
-/* asset ledger table */
-.atable-wrap{overflow-x:auto;min-height:200px}
+/* asset ledger table — 表格在可视区内滚动，横向滚动条常驻视口底部，表头吸顶 */
+.atable-wrap{overflow:auto;max-height:calc(100vh - 290px);min-height:200px}
 .atable{width:100%;border-collapse:collapse;font-size:12.5px;min-width:1080px}
 .atable th{
   text-align:left;font-weight:500;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;

@@ -1,6 +1,7 @@
 <script setup>
 /** 资产设备管理：设备台账（类型 / 型号 / 使用人 / 项目 / 凭据），中心节点 assets.json 持久化 */
 import { computed, onMounted, reactive, ref } from 'vue'
+import * as XLSX from 'xlsx'
 import { api } from '../api.js'
 
 const props = defineProps({
@@ -45,7 +46,7 @@ const filtered = computed(() => {
     (!fType.value || a.type === fType.value) &&
     (!fStatus.value || a.status === fStatus.value) &&
     (!fProject.value || a.project === fProject.value) &&
-    (!kw || [a.type, a.model, a.user, a.project, a.project_no, a.ip, a.username, a.note]
+    (!kw || [a.type, a.model, a.user, a.project, a.project_no, a.ip, a.username, a.note, a.main_stream, a.sub_stream]
       .some(v => String(v || '').toLowerCase().includes(kw)))
   )
 })
@@ -70,15 +71,18 @@ const STATUS_BG = {
   '报废': 'rgba(239,68,68,.12)'
 }
 
+// 长码流地址截断显示（悬停看完整，复制按钮取完整值）
+const trunc = (s, n = 36) => { const t = String(s || ''); return t.length > n ? t.slice(0, n) + '…' : t }
+
 // ---- 新增 / 编辑 ----
 const editModal = reactive({ show: false, id: '', busy: false })
-const form = reactive({ type: '显示器', model: '', user: '', project: '', project_no: '', ip: '', username: '', password: '', note: '', status: '在用' })
+const form = reactive({ type: '显示器', model: '', user: '', project: '', project_no: '', ip: '', username: '', password: '', main_stream: '', sub_stream: '', note: '', status: '在用' })
 
 function openAdd() {
   Object.assign(form, {
     type: types.value[0] || '显示器', model: '', user: '',
     project: fProject.value || '', project_no: '', ip: '',
-    username: '', password: '', note: '', status: '在用'
+    username: '', password: '', main_stream: '', sub_stream: '', note: '', status: '在用'
   })
   editModal.id = ''
   editModal.show = true
@@ -127,17 +131,33 @@ async function doDel() {
 // ---- 密码显隐 / 复制 ----
 const shown = reactive({})
 function togglePw(id) { shown[id] = !shown[id] }
+
+/** 复制到剪贴板：安全上下文走 Clipboard API；HTTP 内网回退 execCommand；仍失败则弹窗供手动 Ctrl+C */
 async function copy(text, tip) {
   try {
-    await navigator.clipboard.writeText(text)
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0'
+      document.body.appendChild(ta)
+      ta.focus()
+      ta.select()
+      const ok = document.execCommand('copy')
+      ta.remove()
+      if (!ok) throw new Error('execCommand failed')
+    }
     props.toast(tip + '已复制')
-  } catch { props.toast('复制失败，请手动选择复制', false) }
+  } catch {
+    window.prompt(`${tip}自动复制失败，请手动复制（Ctrl+C）：`, text)
+  }
 }
 
 // ---- CSV 导出（当前筛选结果，带 BOM 方便 Excel 直接打开） ----
 function exportCsv() {
-  const head = ['设备类型', '设备型号', '设备使用人', '对应项目', '项目工号', '对应IP', '用户名', '密码', '状态', '备注']
-  const rows = filtered.value.map(a => [a.type, a.model, a.user, a.project, a.project_no, a.ip, a.username, a.password, a.status, a.note])
+  const head = ['设备类型', '设备型号', '设备使用人', '对应项目', '项目工号', '对应IP', '用户名', '密码', '状态', '备注', '主码流', '辅码流']
+  const rows = filtered.value.map(a => [a.type, a.model, a.user, a.project, a.project_no, a.ip, a.username, a.password, a.status, a.note, a.main_stream, a.sub_stream])
   const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`
   const csv = '\uFEFF' + [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
@@ -149,32 +169,135 @@ function exportCsv() {
   props.toast(`已导出 ${rows.length} 条`)
 }
 
-// ---- 批量导入（CSV 文件直传 / JSON 粘贴） ----
+// ---- 批量导入（Excel / CSV 文件直传 / JSON 粘贴） ----
 const FIELD_ALIASES = {
-  type: ['设备类型', '类型'],
-  model: ['设备型号', '型号'],
-  user: ['设备使用人', '使用人'],
-  project: ['对应项目', '所属项目', '项目'],
-  project_no: ['项目工号', '工号'],
-  ip: ['对应ip', 'ip地址', 'ip'],
-  username: ['用户名', '登录用户名', '登录用户', '账号'],
-  password: ['密码'],
-  note: ['备注'],
-  status: ['状态']
+  type: ['设备类型', '类型', '设备类别', '类别'],
+  model: ['设备型号', '型号', '设备规格', '规格'],
+  user: ['设备使用人', '使用人', '使用人员', '使用员工'],
+  project: ['对应项目', '所属项目', '项目', '项目名称'],
+  project_no: ['项目工号', '工号', '项目编号'],
+  ip: ['对应ip', 'ip地址', '设备ip', '管理ip', 'ip'],
+  username: ['用户名', '登录用户名', '登录用户', '登录账号', '账号'],
+  password: ['密码', '口令'],
+  main_stream: ['主码流', '主码流地址', '主码流url', '主码'],
+  sub_stream: ['辅码流', '辅码流地址', '辅码流url', '子码流', '辅码'],
+  note: ['备注', '说明', '设备名称', '别名', '名称'],
+  status: ['状态', '使用状态', '设备状态']
 }
-const CSV_HEADS = ['设备类型', '设备型号', '设备使用人', '对应项目', '项目工号', '对应IP', '用户名', '密码', '状态', '备注']
+const CSV_HEADS = ['设备类型', '设备型号', '设备使用人', '对应项目', '项目工号', '对应IP', '用户名', '密码', '状态', '备注', '主码流', '辅码流']
+const FIELD_NAMES = { type: '设备类型', model: '设备型号', user: '设备使用人', project: '对应项目', project_no: '项目工号', ip: '对应IP', username: '用户名', password: '密码', main_stream: '主码流', sub_stream: '辅码流', note: '备注', status: '状态' }
 
-const impModal = reactive({ show: false, busy: false, fileName: '', items: [], mapped: [], unmapped: [], error: '', wipe: false, jsonText: '' })
+const impModal = reactive({ show: false, busy: false, fileName: '', items: [], mapped: [], unmapped: [], error: '', notice: '', wipe: false, jsonText: '' })
 const fileInput = ref(null)
 const dragOver = ref(false)
 
 function openImport() {
-  Object.assign(impModal, { fileName: '', items: [], mapped: [], unmapped: [], error: '', wipe: false })
+  Object.assign(impModal, { fileName: '', items: [], mapped: [], unmapped: [], error: '', notice: '', wipe: false })
   impModal.jsonText = ''
   impModal.show = true
 }
 
-function normHead(h) { return String(h || '').trim().toLowerCase().replace(/\s+/g, '') }
+/** 表头标准化：全角→半角、去空白与标点、小写（「设备 类型（台）」→「设备类型台」） */
+function normHead(h) {
+  return String(h ?? '')
+    .replace(/[\uFF01-\uFF5E\u3000]/g, ch => ch === '\u3000' ? ' ' : String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .trim().toLowerCase().replace(/[\s：:、,，.。·\-—_（）()\[\]【】「」/\\|~*#]/g, '')
+}
+
+/** 编辑距离（小字符串，O(nm) 足够） */
+function lev(a, b) {
+  if (a === b) return 0
+  if (!a.length || !b.length) return a.length || b.length
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    }
+    prev = cur
+  }
+  return prev[b.length]
+}
+
+/** 表头与别名的匹配分：精确=3，包含=2+长度加成，编辑距离相似≥0.7=1 */
+function aliasScore(h, alias) {
+  const a = normHead(alias)
+  if (!a) return 0
+  if (h === a) return 3
+  const minL = Math.min(h.length, a.length)
+  if (minL >= 2 && (h.includes(a) || a.includes(h))) return 2 + minL * 0.01
+  const sim = 1 - lev(h, a) / Math.max(h.length, a.length)
+  return sim >= 0.7 ? 1 + sim * 0.01 : 0
+}
+
+/** 单个表头在所有字段别名中的最佳匹配分 */
+function headScore(h) {
+  if (!h) return 0
+  let best = 0
+  for (const alias of Object.values(FIELD_ALIASES)) {
+    for (const a of alias) best = Math.max(best, aliasScore(h, a))
+  }
+  return best
+}
+
+/**
+ * 自动检测表头行：前 10 行里「能匹配上的表头数」最多的行。
+ * 兼容 Excel 顶部合并单元格大标题（如「设备使用情况表」）、空行、前置说明行。
+ */
+function detectHeaderRow(rows) {
+  let bestIdx = 0, bestHits = 0
+  for (let i = 0; i < Math.min(rows.length, 10); i++) {
+    const hits = rows[i].filter(h => headScore(normHead(h)) >= 2).length
+    if (hits > bestHits) { bestHits = hits; bestIdx = i }
+  }
+  return bestHits >= 2 ? bestIdx : 0
+}
+
+/**
+ * 表头 → 字段映射（一对一贪心：所有「列×字段」候选按分数排序，依次占用）。
+ * 同分时先出现的字段优先，避免「项目名称」被「名称」抢占。
+ */
+function buildKeyMap(heads) {
+  const cands = []
+  heads.forEach((h, i) => {
+    const nh = normHead(h)
+    if (!nh) return
+    for (const [k, alias] of Object.entries(FIELD_ALIASES)) {
+      for (const a of alias) {
+        const s = aliasScore(nh, a)
+        if (s > 0) { cands.push({ i, k, s, order: Object.keys(FIELD_ALIASES).indexOf(k) }); break }
+      }
+    }
+  })
+  cands.sort((x, y) => y.s - x.s || x.order - y.order)
+  const keyMap = new Array(heads.length).fill('')
+  const usedCols = new Set(), usedFields = new Set()
+  for (const c of cands) {
+    if (usedCols.has(c.i) || usedFields.has(c.k)) continue
+    keyMap[c.i] = c.k
+    usedCols.add(c.i); usedFields.add(c.k)
+  }
+  return keyMap
+}
+
+/** 行数组 → 资产条目（自动检测表头行 + 模糊映射），返回数据条目与识别情况 */
+function csvToItems(rows) {
+  const headRow = detectHeaderRow(rows)
+  const heads = rows[headRow].map(normHead)
+  const keyMap = buildKeyMap(heads)
+  const mapped = [...new Set(keyMap.filter(Boolean))].map(k => FIELD_NAMES[k])
+  const unmapped = rows[headRow].filter((h, i) => h && !keyMap[i])
+  const items = []
+  let dropped = 0
+  for (const r of rows.slice(headRow + 1)) {
+    if (!r.some(v => String(v || '').trim())) continue
+    const it = {}
+    keyMap.forEach((k, i) => { if (k) it[k] = String(r[i] ?? '').trim() })
+    if (it.type || it.model || it.user || it.ip) items.push(it)
+    else dropped++
+  }
+  return { items, mapped, unmapped, headRow, dropped }
+}
 
 /** 解析 CSV 文本（支持引号包裹、双引号转义、\r\n / \n 换行） */
 function parseCsv(text) {
@@ -196,53 +319,56 @@ function parseCsv(text) {
   return rows
 }
 
-/** 表头 → 字段映射（先精确匹配，再包含匹配），返回数据条目与识别情况 */
-function csvToItems(rows) {
-  const heads = rows[0].map(normHead)
-  const keyOf = h => {
-    for (const [k, alias] of Object.entries(FIELD_ALIASES)) {
-      if (alias.some(a => normHead(a) === h)) return k
+/** 读取 Excel（.xlsx / .xls）第一个工作表，返回二维字符串数组（raw:false 按显示格式取值，日期/数字不再变序列号） */
+function parseXlsx(buf) {
+  const wb = XLSX.read(buf, { type: 'array' })
+  const name = wb.SheetNames[0]
+  if (!name) throw new Error('工作簿中没有任何工作表')
+  const ws = wb.Sheets[name]
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' })
+    .map(r => r.map(v => String(v ?? '').trim()))
+  // 合并单元格：把左上角的值填充到整个合并区域（类型/型号/项目等合并列的续行不再丢值）
+  for (const m of ws['!merges'] || []) {
+    const v = rows[m.s.r]?.[m.s.c] ?? ''
+    if (!v) continue
+    for (let r = m.s.r; r <= m.e.r; r++) {
+      if (!rows[r]) continue
+      for (let c = m.s.c; c <= m.e.c; c++) rows[r][c] = v
     }
-    for (const [k, alias] of Object.entries(FIELD_ALIASES)) {
-      if (alias.some(a => a.length >= 2 && h.includes(normHead(a)))) return k
-    }
-    return ''
   }
-  const keyMap = heads.map(keyOf)
-  const mapped = [...new Set(keyMap.filter(Boolean))]
-  const unmapped = heads.filter((h, i) => h && !keyMap[i]).map((h, i) => rows[0][i]).filter(Boolean)
-  const items = []
-  for (const r of rows.slice(1)) {
-    if (!r.some(v => String(v || '').trim())) continue
-    const it = {}
-    keyMap.forEach((k, i) => { if (k) it[k] = String(r[i] ?? '').trim() })
-    if (it.type || it.model || it.user || it.ip) items.push(it)
-  }
-  return { items, mapped, unmapped }
+  return rows
 }
 
-/** 读取 CSV 文件：自动识别 UTF-8（含 BOM）/ GBK（中文 Excel 默认）编码 */
+/** 读取文件：CSV 走文本解析（自动识别 UTF-8 / GBK），Excel 走 SheetJS 解析 */
 async function handleFile(file) {
   if (!file) return
-  if (!/\.csv$|\.txt$/i.test(file.name)) {
-    impModal.error = '请选择 .csv 文件（Excel 中「另存为 → CSV(逗号分隔)」即可）'
+  const isXlsx = /\.xlsx$|\.xls$|\.xlsm$/i.test(file.name)
+  if (!isXlsx && !/\.csv$|\.txt$/i.test(file.name)) {
+    impModal.error = '请选择 .xlsx / .xls 或 .csv 文件（Excel 文件可直接上传，无需另存为 CSV）'
     return
   }
   try {
     const buf = await file.arrayBuffer()
-    let text = new TextDecoder('utf-8').decode(buf)
-    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1)          // 去 UTF-8 BOM
-    if (/\uFFFD/.test(text)) text = new TextDecoder('gbk').decode(buf) // 乱码 → 按 GBK 重解
-    const rows = parseCsv(text)
+    let rows
+    if (isXlsx) {
+      rows = parseXlsx(buf)
+    } else {
+      let text = new TextDecoder('utf-8').decode(buf)
+      if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1)          // 去 UTF-8 BOM
+      if (/\uFFFD/.test(text)) text = new TextDecoder('gbk').decode(buf) // 乱码 → 按 GBK 重解
+      rows = parseCsv(text)
+    }
     if (rows.length < 2) { impModal.error = '未解析到数据行（至少需要表头 + 1 行数据）'; return }
-    const { items, mapped, unmapped } = csvToItems(rows)
+    const { items, mapped, unmapped, headRow, dropped } = csvToItems(rows)
     if (!items.length) {
-      impModal.error = '未识别到有效数据。表头需包含：' + CSV_HEADS.slice(0, 5).join('、') + ' …（可先「下载导入模板」参考）'
-      impModal.fileName = ''
-      impModal.items = []
+      impModal.error = '未识别到有效数据。表头需包含：' + CSV_HEADS.slice(0, 5).join('、') + ' …（支持模糊匹配，可先「下载导入模板」参考）'
+      Object.assign(impModal, { fileName: '', items: [], notice: '' })
       return
     }
-    Object.assign(impModal, { fileName: file.name, items, mapped, unmapped, error: '' })
+    const parts = []
+    if (headRow > 0) parts.push(`已自动跳过顶部 ${headRow} 行，识别第 ${headRow + 1} 行为表头`)
+    if (dropped > 0) parts.push(`${dropped} 行因「类型 / 型号 / 使用人 / IP」均为空被忽略（常见于合并单元格的续行）`)
+    Object.assign(impModal, { fileName: file.name, items, mapped, unmapped, error: '', notice: parts.join('；') })
   } catch (e) {
     impModal.error = '文件读取失败：' + (e.message || e)
   }
@@ -280,14 +406,16 @@ async function doImport() {
       return
     }
   } else {
-    props.toast('请先上传 CSV 文件或粘贴 JSON', false)
+    props.toast('请先上传 Excel / CSV 文件或粘贴 JSON', false)
     return
   }
   impModal.busy = true
   try {
     const r = await api('/api/assets/import', { items, wipe: impModal.wipe })
     assets.value = r.assets || []
-    props.toast(`已导入 ${items.length} 条资产${impModal.wipe ? '（覆盖模式）' : ''}`)
+    const added = r.added ?? items.length
+    const skipped = r.skipped || 0
+    props.toast(`已导入 ${added} 条资产${skipped ? `，跳过重复 ${skipped} 条` : ''}${impModal.wipe ? '（覆盖模式）' : ''}`)
     impModal.show = false
   } catch (e) {
     props.toast(e.message, false)
@@ -361,6 +489,9 @@ async function doImport() {
       <div class="mselect" style="margin-top:10px">
         <button class="mpill all" :class="{ on: !fStatus }" @click="fStatus = ''">全部状态</button>
         <button v-for="s in ['在用', '闲置', '维修', '报废']" :key="s" class="mpill" :class="{ on: fStatus === s }" @click="fStatus = fStatus === s ? '' : s">{{ s }}</button>
+        <span style="margin-left:auto;align-self:center;font-size:12px;color:var(--faint)">
+          {{ filtered.length === assets.length ? `共 ${assets.length} 台` : `符合筛选 ${filtered.length} / ${assets.length} 台` }}
+        </span>
       </div>
     </div></div>
 
@@ -373,7 +504,7 @@ async function doImport() {
           <thead>
             <tr>
               <th>状态</th><th>类型</th><th>型号</th><th>使用人</th><th>所属项目</th><th>项目工号</th>
-              <th>对应 IP</th><th>登录用户</th><th>密码</th><th>备注</th><th v-if="!readOnly" style="text-align:right">操作</th>
+              <th>对应 IP</th><th>登录用户</th><th>密码</th><th>备注</th><th>主码流</th><th>辅码流</th><th v-if="!readOnly" style="text-align:right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -392,12 +523,29 @@ async function doImport() {
               <td>
                 <template v-if="readOnly"><span class="dim" title="普通用户无权查看密码">已隐藏</span></template>
                 <template v-else-if="a.password">
-                  <span class="mono" style="cursor:pointer" @click="togglePw(a.id)">{{ shown[a.id] ? a.password : '••••••••' }}</span>
-                  <button class="iact" style="margin-left:6px;padding:1px 8px" @click="copy(a.password, '密码')">{{ shown[a.id] ? '隐藏' : '复制' }}</button>
+                  <div style="display:flex;align-items:center;gap:4px;white-space:nowrap">
+                    <span class="mono" style="cursor:pointer" :title="shown[a.id] ? '点击隐藏' : '点击显示'" @click="togglePw(a.id)">{{ shown[a.id] ? a.password : '••••••••' }}</span>
+                    <button class="iact" style="padding:1px 8px" @click="togglePw(a.id)">{{ shown[a.id] ? '隐藏' : '显示' }}</button>
+                    <button class="iact" style="padding:1px 8px" @click="copy(a.password, '密码')">复制</button>
+                  </div>
                 </template>
                 <template v-else>—</template>
               </td>
               <td class="dim">{{ a.note || '—' }}</td>
+              <td class="mono" style="white-space:nowrap">
+                <template v-if="a.main_stream">
+                  <span :title="a.main_stream">{{ trunc(a.main_stream) }}</span>
+                  <button class="iact" style="margin-left:4px;padding:1px 8px" @click="copy(a.main_stream, '主码流')">复制</button>
+                </template>
+                <template v-else>—</template>
+              </td>
+              <td class="mono" style="white-space:nowrap">
+                <template v-if="a.sub_stream">
+                  <span :title="a.sub_stream">{{ trunc(a.sub_stream) }}</span>
+                  <button class="iact" style="margin-left:4px;padding:1px 8px" @click="copy(a.sub_stream, '辅码流')">复制</button>
+                </template>
+                <template v-else>—</template>
+              </td>
               <td v-if="!readOnly" style="text-align:right;white-space:nowrap">
                 <button class="iact" @click="openEdit(a)">编辑</button>
                 <button class="iact del" style="margin-left:6px" @click="confirmDel(a)">删除</button>
@@ -458,6 +606,14 @@ async function doImport() {
             <label>备注（可选）</label>
             <input v-model="form.note" class="inp" placeholder="如 cctv1 / 机器人1" autocomplete="off">
           </div>
+          <div class="field">
+            <label>主码流（可选）</label>
+            <input v-model="form.main_stream" class="inp mono" placeholder="如 rtsp://admin:pwd@192.168.1.64:554/Streaming/Channels/101" autocomplete="off">
+          </div>
+          <div class="field">
+            <label>辅码流（可选）</label>
+            <input v-model="form.sub_stream" class="inp mono" placeholder="如 rtsp://admin:pwd@192.168.1.64:554/Streaming/Channels/102" autocomplete="off">
+          </div>
         </div>
         <div class="actions">
           <button class="btn ghost sm" :disabled="editModal.busy" @click="editModal.show = false"><span>取消</span></button>
@@ -483,7 +639,7 @@ async function doImport() {
     <div class="modal-mask" :class="{ show: impModal.show }" @click.self="!impModal.busy && (impModal.show = false)">
       <div class="modal bezel" style="width:min(680px,100%)"><div class="core" style="max-height:88vh;overflow-y:auto">
         <h3>批量导入资产</h3>
-        <div class="msub">上传 CSV 文件（Excel 直接「另存为 CSV」即可），或粘贴 JSON 数组</div>
+        <div class="msub">上传 Excel（.xlsx / .xls）或 CSV 文件，或粘贴 JSON 数组</div>
 
         <!-- CSV 拖拽 / 选择区 -->
         <div
@@ -497,19 +653,20 @@ async function doImport() {
             <path d="M8 11V2.8M5.2 5.4 8 2.6l2.8 2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
             <path d="M2.8 10.2v2A1.6 1.6 0 0 0 4.4 13.8h7.2a1.6 1.6 0 0 0 1.6-1.6v-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
           </svg>
-          <div style="font-size:13.5px;color:var(--text)">点击选择 CSV 文件，或拖拽到此处</div>
+          <div style="font-size:13.5px;color:var(--text)">点击选择 Excel / CSV 文件，或拖拽到此处</div>
           <div style="font-size:11.5px;color:var(--faint);margin-top:6px;line-height:1.7">
-            自动识别 UTF-8 / GBK 编码，按表头自动映射：设备类型 / 设备型号 / 设备使用人 / 对应项目 / 项目工号 / 对应IP / 用户名 / 密码 / 状态 / 备注
+            支持 .xlsx / .xls / .csv（自动识别 UTF-8 / GBK 编码）。自动跳过顶部标题行，表头模糊匹配：设备类型 / 设备型号 / 设备使用人 / 对应项目 / 项目工号 / 对应IP / 用户名 / 密码 / 状态 / 备注 / 主码流 / 辅码流；与库中已有设备 **IP 相同**的行自动跳过，无 IP 的行始终导入
           </div>
-          <input ref="fileInput" type="file" accept=".csv,.txt,text/csv" style="display:none" @change="e => { handleFile(e.target.files[0]); e.target.value = '' }">
+          <input ref="fileInput" type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt" style="display:none" @change="e => { handleFile(e.target.files[0]); e.target.value = '' }">
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
           <button class="expand-btn" style="padding:2px 0" @click="downloadTemplate">↓ 下载导入模板（含示例行）</button>
           <span v-if="impModal.fileName" style="font-size:11.5px;color:var(--faint)">{{ impModal.fileName }}</span>
         </div>
 
-        <!-- 解析错误 -->
+        <!-- 解析错误 / 提示 -->
         <div v-if="impModal.error" style="color:var(--danger);font-size:12.5px;margin-top:10px">✕ {{ impModal.error }}</div>
+        <div v-if="impModal.notice" style="color:var(--accent-2);font-size:12px;margin-top:8px">ℹ {{ impModal.notice }}</div>
 
         <!-- 解析预览 -->
         <div v-if="impModal.items.length" style="margin-top:14px">
