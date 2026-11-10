@@ -229,7 +229,7 @@ cat /proc/loadavg;
 LC_ALL=C awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:/{f=$2} END{if(a=="")a=f; print t, a}' /proc/meminfo 2>/dev/null;
 LC_ALL=C df -B1 / 2>/dev/null | awk 'NR==2{print $2,$3,$5}';
 nproc;
-S1=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null); sleep 1; S2=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null);
+S1=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null); sleep 3; S2=$(LC_ALL=C head -n 1 /proc/stat 2>/dev/null);
 LC_ALL=C awk -v s1="$S1" -v s2="$S2" 'BEGIN{n1=split(s1,f1," ");n2=split(s2,f2," ");if(n1<5||n2<5){print "";exit}i1=f1[5]+f1[6];t1=0;for(j=2;j<=9;j++)t1+=f1[j];i2=f2[5]+f2[6];t2=0;for(j=2;j<=9;j++)t2+=f2[j];dt=t2-t1;di=i2-i1;if(dt>0)printf "%d\n",int((dt-di)*100/dt);else print ""}';
 echo '@@OS';
 P=$(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"');
@@ -484,8 +484,7 @@ function auditAdd(action, user, machines, ok, detail = '') {
 }
 
 const pollInFlight = new Set()   // 防重入：间隔小于采集耗时时，避免同一机器堆积并发 SSH
-async function pollMachine(host) {
-  const m = state.machines.get(host)
+async function pollMachine(host) {  const m = state.machines.get(host)
   if (!m) return
   if (pollInFlight.has(host)) return
   pollInFlight.add(host)
@@ -511,6 +510,11 @@ async function pollMachine(host) {
   } finally {
     pollInFlight.delete(host)
   }
+}
+
+/** 全量采集一轮（所有机器并行）；pollInFlight 保证与定时轮询重叠时不会重复 SSH */
+async function pollOnce() {
+  await Promise.allSettled([...state.machines.keys()].map(h => pollMachine(h)))
 }
 
 async function collectUsers(host) {
@@ -1224,6 +1228,12 @@ async function handleApi(req, res, url, body) {
     }
   }
 
+  if (req.method === 'POST' && pathname === '/api/refresh') {
+    // 手动刷新：立即全量采集一轮（等待完成再返回，前端拿到即时数据；防重入，不会与定时轮询叠加 SSH）
+    await pollOnce()
+    return sendJson(res, { ok: true })
+  }
+
   if (req.method === 'GET' && pathname === '/api/state') {
     const machines = [...state.machines.values()]
       .map(m => ({ ...m, history: m.history.slice(-90) }))
@@ -1350,9 +1360,6 @@ async function main() {
     demo.tick()
     console.log('[demo] 演示模式：使用模拟数据，不连接真实机器')
   } else {
-    const pollOnce = async () => {
-      await Promise.allSettled([...state.machines.keys()].map(h => pollMachine(h)))
-    }
     pollOnce()
     setInterval(pollOnce, Math.max(1, CFG.poll_interval) * 1000)
   }

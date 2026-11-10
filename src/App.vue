@@ -50,6 +50,22 @@ async function poll() {
   } catch { /* 401 → 事件处理 */ }
 }
 
+// 手动刷新：触发后端立即全量采集一轮，再拉取最新状态（区别于 poll 只读缓存）
+const refreshing = ref(false)
+async function refreshAll() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await api('/api/refresh', {})
+    await poll()
+    showToast('已重新采集全部机器')
+  } catch (e) {
+    showToast('重新采集失败：' + (e.message || e), false)
+  } finally {
+    refreshing.value = false
+  }
+}
+
 async function enterMain(role = '') {
   myRole.value = role || ''
   authed.value = true
@@ -124,7 +140,7 @@ onUnmounted(() => {
     </nav>
 
     <KeepAlive>
-      <DashboardView v-if="currentView === 'dash'" :state="state" :on-refresh="poll" :toast="showToast" />
+      <DashboardView v-if="currentView === 'dash'" :state="state" :on-refresh="refreshAll" :refreshing="refreshing" :toast="showToast" />
       <MachinesView v-else-if="currentView === 'machines' && state" :machines="state.machines" :toast="showToast" :on-refresh="poll" />
       <AssetsView v-else-if="currentView === 'assets'" :toast="showToast" :role="effRole" />
       <UsersView v-else-if="currentView === 'users' && state" :machines="state.machines" :toast="showToast" />

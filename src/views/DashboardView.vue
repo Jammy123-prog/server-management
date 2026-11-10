@@ -9,6 +9,7 @@ import { fmtB, fmtMB, ago } from '../api.js'
 const props = defineProps({
   state: { type: Object, required: true },
   onRefresh: { type: Function, required: true },
+  refreshing: { type: Boolean, default: false },
   toast: { type: Function, required: true }
 })
 
@@ -78,8 +79,8 @@ function whoUnique(m) {
         <h1>集群总览</h1>
         <div class="sub">{{ subText() }}</div>
       </div>
-      <button class="btn ghost sm" @click="onRefresh()">
-        <span>刷新</span>
+      <button class="btn ghost sm" :disabled="refreshing" @click="onRefresh()">
+        <span>{{ refreshing ? '采集中…' : '刷新' }}</span>
         <span class="ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.7h-2.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       </button>
     </div>
@@ -118,7 +119,7 @@ function whoUnique(m) {
             </div>
             <div class="spacer"></div>
             <span class="chip" title="操作系统及版本">{{ osLabel(m) }}</span>
-            <span class="chip">用户 <b>{{ (m.who || []).length }}</b></span>
+            <span class="chip" title="登录用户数（去重）">用户 <b>{{ whoUnique(m).length }}</b></span>
             <span class="chip" :class="(m.procs || []).length ? 'hot' : ''">占卡 <b>{{ (m.procs || []).length }}</b></span>
           </div>
 
