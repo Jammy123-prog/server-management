@@ -129,13 +129,13 @@ function whoUnique(m) {
                 <span>{{ gpuOf(m).name || 'GPU' }}</span>
                 <span class="u">{{ gpuOf(m).util || 0 }}<small>% util</small></span>
               </div>
-              <StatBar :value="gpuOf(m).util || 0" />
+              <div class="mini-row"><span>利用率</span><StatBar :value="gpuOf(m).util || 0" /><b>{{ gpuOf(m).util || 0 }}%</b></div>
               <div class="gmeta">
                 <span>显存 <b>{{ fmtMB(gpuOf(m).mem_used) }} / {{ fmtMB(gpuOf(m).mem_total) }}</b></span>
                 <span>温度 <b>{{ gpuOf(m).temp || '—' }}°C</b></span>
                 <span>功耗 <b>{{ gpuOf(m).power || '—' }} W</b></span>
               </div>
-              <StatBar :value="memAvgPct(m)" tone="green" />
+              <div class="mini-row"><span>显存</span><StatBar :value="memAvgPct(m)" tone="green" /><b>{{ memAvgPct(m) }}%</b></div>
             </div>
 
             <div class="sys3">

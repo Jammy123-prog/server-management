@@ -40,6 +40,36 @@ const fProject = ref('')
 const types = computed(() => [...new Set(assets.value.map(a => a.type).filter(Boolean))])
 const projects = computed(() => [...new Set(assets.value.map(a => a.project).filter(Boolean))])
 
+// ---- 表单状态（提前声明：下方建议列表的计算属性依赖它） ----
+const form = reactive({ type: '显示器', model: '', user: '', project: '', project_no: '', ip: '', username: '', password: '', main_stream: '', sub_stream: '', note: '', status: '在用' })
+
+// ---- 表单下拉建议：已有台账里的历史值（同类设备型号 / 同项目工号优先） ----
+const models = computed(() => [...new Set(assets.value.map(a => a.model).filter(Boolean))])
+const projectNos = computed(() => [...new Set(assets.value.map(a => a.project_no).filter(Boolean))])
+// 设备类型：内置常用类型 + 台账里已出现过的类型
+const typeSuggest = computed(() => [...new Set([...TYPE_SUGGEST, ...types.value])])
+
+// 型号建议：已填类型时只给同类型的历史型号，否则给全部历史型号
+const modelSuggest = computed(() => {
+  const t = form.type.trim()
+  const same = t ? [...new Set(assets.value.filter(a => a.type === t).map(a => a.model).filter(Boolean))] : []
+  return same.length ? same : models.value
+})
+
+// 工号建议：已填项目时只给同项目的历史工号，否则给全部历史工号
+const projectNoSuggest = computed(() => {
+  const p = form.project.trim()
+  const same = p ? [...new Set(assets.value.filter(a => a.project === p).map(a => a.project_no).filter(Boolean))] : []
+  return same.length ? same : projectNos.value
+})
+
+/** 选定已有项目后，若工号为空则自动带出该项目的历史工号 */
+function fillProjectNo() {
+  if (form.project_no.trim()) return
+  const hit = assets.value.find(a => a.project === form.project.trim() && a.project_no)
+  if (hit) form.project_no = hit.project_no
+}
+
 const filtered = computed(() => {
   const kw = q.value.trim().toLowerCase()
   return assets.value.filter(a =>
@@ -76,7 +106,6 @@ const trunc = (s, n = 36) => { const t = String(s || ''); return t.length > n ? 
 
 // ---- 新增 / 编辑 ----
 const editModal = reactive({ show: false, id: '', busy: false })
-const form = reactive({ type: '显示器', model: '', user: '', project: '', project_no: '', ip: '', username: '', password: '', main_stream: '', sub_stream: '', note: '', status: '在用' })
 
 function openAdd() {
   Object.assign(form, {
@@ -565,11 +594,12 @@ async function doImport() {
           <div class="field">
             <label>设备类型</label>
             <input v-model="form.type" class="inp" list="asset-types" placeholder="如 显示器 / 工控机" autocomplete="off">
-            <datalist id="asset-types"><option v-for="t in TYPE_SUGGEST" :key="t" :value="t" /></datalist>
+            <datalist id="asset-types"><option v-for="t in typeSuggest" :key="t" :value="t" /></datalist>
           </div>
           <div class="field">
             <label>设备型号</label>
-            <input v-model="form.model" class="inp" placeholder="如 Dell UltraSharp U2725QE" autocomplete="off">
+            <input v-model="form.model" class="inp" list="asset-models" placeholder="如 Dell UltraSharp U2725QE" autocomplete="off">
+            <datalist id="asset-models"><option v-for="m in modelSuggest" :key="m" :value="m" /></datalist>
           </div>
           <div class="field">
             <label>设备使用人</label>
@@ -583,12 +613,13 @@ async function doImport() {
           </div>
           <div class="field">
             <label>对应项目</label>
-            <input v-model="form.project" class="inp" list="asset-projects" placeholder="如 巡检机器人" autocomplete="off">
+            <input v-model="form.project" class="inp" list="asset-projects" placeholder="如 巡检机器人" autocomplete="off" @change="fillProjectNo">
             <datalist id="asset-projects"><option v-for="p in projects" :key="p" :value="p" /></datalist>
           </div>
           <div class="field">
             <label>项目工号</label>
-            <input v-model="form.project_no" class="inp mono" placeholder="如 1008000086" autocomplete="off">
+            <input v-model="form.project_no" class="inp mono" list="asset-nos" placeholder="如 1008000086" autocomplete="off">
+            <datalist id="asset-nos"><option v-for="n in projectNoSuggest" :key="n" :value="n" /></datalist>
           </div>
           <div class="field">
             <label>对应 IP（可选）</label>
