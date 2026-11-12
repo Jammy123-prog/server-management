@@ -3,6 +3,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import * as XLSX from 'xlsx'
 import { api } from '../api.js'
+import ComboSelect from '../components/ComboSelect.vue'
 
 const props = defineProps({
   toast: { type: Function, required: true },
@@ -593,13 +594,11 @@ async function doImport() {
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 18px">
           <div class="field">
             <label>设备类型</label>
-            <input v-model="form.type" class="inp" list="asset-types" placeholder="如 显示器 / 工控机" autocomplete="off">
-            <datalist id="asset-types"><option v-for="t in typeSuggest" :key="t" :value="t" /></datalist>
+            <ComboSelect v-model="form.type" :options="typeSuggest" placeholder="如 显示器 / 工控机" />
           </div>
           <div class="field">
             <label>设备型号</label>
-            <input v-model="form.model" class="inp" list="asset-models" placeholder="如 Dell UltraSharp U2725QE" autocomplete="off">
-            <datalist id="asset-models"><option v-for="m in modelSuggest" :key="m" :value="m" /></datalist>
+            <ComboSelect v-model="form.model" :options="modelSuggest" placeholder="如 Dell UltraSharp U2725QE" />
           </div>
           <div class="field">
             <label>设备使用人</label>
@@ -613,13 +612,11 @@ async function doImport() {
           </div>
           <div class="field">
             <label>对应项目</label>
-            <input v-model="form.project" class="inp" list="asset-projects" placeholder="如 巡检机器人" autocomplete="off" @change="fillProjectNo">
-            <datalist id="asset-projects"><option v-for="p in projects" :key="p" :value="p" /></datalist>
+            <ComboSelect v-model="form.project" :options="projects" placeholder="如 巡检机器人" @change="fillProjectNo" />
           </div>
           <div class="field">
             <label>项目工号</label>
-            <input v-model="form.project_no" class="inp mono" list="asset-nos" placeholder="如 1008000086" autocomplete="off">
-            <datalist id="asset-nos"><option v-for="n in projectNoSuggest" :key="n" :value="n" /></datalist>
+            <ComboSelect v-model="form.project_no" :options="projectNoSuggest" placeholder="如 1008000086" mono />
           </div>
           <div class="field">
             <label>对应 IP（可选）</label>
