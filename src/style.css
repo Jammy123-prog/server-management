@@ -371,6 +371,9 @@ select.inp option{background:#0e1430;color:var(--text)}   /* 下拉选项深色�
   color:var(--faint);padding:10px 12px;border-bottom:1px solid var(--line);
   position:sticky;top:0;background:#0e1430;z-index:1;white-space:nowrap;
 }
+.atable th.sortable{cursor:pointer;user-select:none;transition:color .25s var(--ease)}
+.atable th.sortable:hover{color:var(--text)}
+.atable th.sortable.on{color:var(--accent-2)}
 .atable td{padding:10px 12px;border-bottom:1px solid rgba(51,65,85,.35);vertical-align:middle}
 .atable tr:last-child td{border-bottom:0}
 .atable tbody tr{transition:background .3s var(--ease)}

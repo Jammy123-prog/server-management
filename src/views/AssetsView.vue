@@ -71,15 +71,48 @@ function fillProjectNo() {
   if (hit) form.project_no = hit.project_no
 }
 
+// ---- 表头排序：点一次升序（相同值聚在一起），再点切降序，第三次恢复默认 ----
+const sortKey = ref('')
+const sortDir = ref(1)
+const SORT_COLS = [
+  { key: 'status', label: '状态' },
+  { key: 'type', label: '类型' },
+  { key: 'model', label: '型号' },
+  { key: 'user', label: '使用人' },
+  { key: 'project', label: '所属项目' },
+  { key: 'project_no', label: '项目工号' },
+  { key: 'ip', label: '对应 IP' },
+  { key: 'username', label: '登录用户' }
+]
+function sortBy(key) {
+  if (sortKey.value !== key) { sortKey.value = key; sortDir.value = 1 }
+  else if (sortDir.value === 1) sortDir.value = -1
+  else { sortKey.value = ''; sortDir.value = 1 }
+}
+function arw(key) {
+  return sortKey.value === key ? (sortDir.value === 1 ? ' ↑' : ' ↓') : ''
+}
+
 const filtered = computed(() => {
   const kw = q.value.trim().toLowerCase()
-  return assets.value.filter(a =>
+  const rows = assets.value.filter(a =>
     (!fType.value || a.type === fType.value) &&
     (!fStatus.value || a.status === fStatus.value) &&
     (!fProject.value || a.project === fProject.value) &&
     (!kw || [a.type, a.model, a.user, a.project, a.project_no, a.ip, a.username, a.note, a.main_stream, a.sub_stream]
       .some(v => String(v || '').toLowerCase().includes(kw)))
   )
+  const k = sortKey.value
+  if (!k) return rows
+  const dir = sortDir.value
+  return [...rows].sort((x, y) => {
+    const a = String(x[k] ?? '').trim()
+    const b = String(y[k] ?? '').trim()
+    // 空值不参与分组，始终沉底
+    if (!a && b) return 1
+    if (a && !b) return -1
+    return dir * a.localeCompare(b, 'zh-Hans-CN', { numeric: true, sensitivity: 'base' })
+  })
 })
 
 const stats = computed(() => ({
@@ -533,8 +566,14 @@ async function doImport() {
         <table v-else class="atable">
           <thead>
             <tr>
-              <th>状态</th><th>类型</th><th>型号</th><th>使用人</th><th>所属项目</th><th>项目工号</th>
-              <th>对应 IP</th><th>登录用户</th><th>密码</th><th>备注</th><th>主码流</th><th>辅码流</th><th v-if="!readOnly" style="text-align:right">操作</th>
+              <th
+                v-for="c in SORT_COLS" :key="c.key"
+                class="sortable" :class="{ on: sortKey === c.key }"
+                :title="`按${c.label}分组排序`" @click="sortBy(c.key)"
+              >{{ c.label }}{{ arw(c.key) }}</th>
+              <th>密码</th>
+              <th class="sortable" :class="{ on: sortKey === 'note' }" title="按备注排序" @click="sortBy('note')">备注{{ arw('note') }}</th>
+              <th>主码流</th><th>辅码流</th><th v-if="!readOnly" style="text-align:right">操作</th>
             </tr>
           </thead>
           <tbody>
