@@ -173,11 +173,15 @@ function whoUnique(m) {
           </template>
 
           <template v-else>
-            <div style="color:var(--danger);font-size:12.5px;padding:10px 0">
+            <div style="color:var(--danger);font-size:13px;padding:10px 0">
               采集失败：{{ m.error || '未知错误' }}
               <div style="color:var(--faint);margin-top:4px">机器本身不受影响，仅中心节点无法读取指标</div>
             </div>
-            <div v-if="m.os === 'windows' || /Permission denied/i.test(m.error || '')" style="margin-top:2px">
+            <div style="display:flex;gap:8px;align-items:center;margin-top:2px;flex-wrap:wrap">
+              <button class="iact" :disabled="refreshing" @click="onRefresh()">{{ refreshing ? '重连中…' : '尝试重连' }}</button>
+              <span style="color:var(--faint);font-size:12px">点击后立即对全部机器重新采集（含断线机器）</span>
+            </div>
+            <div v-if="m.os === 'windows' || /Permission denied/i.test(m.error || '')" style="margin-top:8px">
               <button class="iact" @click="bootTarget = { host: m.host, ip: m.ip, os: m.os }">密码引导接入</button>
             </div>
           </template>

@@ -138,6 +138,12 @@ const STATUS_BG = {
 // 长码流地址截断显示（悬停看完整，复制按钮取完整值）
 const trunc = (s, n = 36) => { const t = String(s || ''); return t.length > n ? t.slice(0, n) + '…' : t }
 
+// ---- 设备使用情况表（金山文档，新标签页打开） ----
+const KDOCS_URL = 'https://365.kdocs.cn/l/cqqMMvRYgbxv'
+function openKdocs() {
+  window.open(KDOCS_URL, '_blank', 'noopener')
+}
+
 // ---- 新增 / 编辑 ----
 const editModal = reactive({ show: false, id: '', busy: false })
 
@@ -499,6 +505,10 @@ async function doImport() {
           : '设备台账 · 类型 / 使用人 / 项目 / 凭据 · 保存在中心节点 assets.json（不入库）' }}</div>
       </div>
       <div v-if="!readOnly" style="display:flex;gap:8px">
+        <button class="btn ghost sm" @click="openKdocs">
+          <span>设备使用情况表</span>
+          <span class="ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6.5 3.5h-2a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 4.5 14H12a1.5 1.5 0 0 0 1.5-1.5v-2M9.5 2.5H13.5V6.5M13 3 7.5 8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </button>
         <button class="btn ghost sm" @click="openImport"><span>导入</span></button>
         <button class="btn ghost sm" :disabled="!filtered.length" @click="exportCsv"><span>导出 CSV</span></button>
         <button class="btn sm" @click="openAdd">
@@ -507,6 +517,10 @@ async function doImport() {
         </button>
       </div>
       <div v-else style="display:flex;gap:8px;align-items:center">
+        <button class="btn ghost sm" @click="openKdocs">
+          <span>设备使用情况表</span>
+          <span class="ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6.5 3.5h-2a1.5 1.5 0 0 0-1.5 1.5v7.5A1.5 1.5 0 0 0 4.5 14H12a1.5 1.5 0 0 0 1.5-1.5v-2M9.5 2.5H13.5V6.5M13 3 7.5 8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </button>
         <span class="chip" style="color:var(--warn);background:rgba(245,158,11,.12);border-color:transparent">
           <svg width="11" height="11" viewBox="0 0 16 16" fill="none" style="vertical-align:-1px;margin-right:4px"><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6" stroke="currentColor" stroke-width="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7" stroke="currentColor" stroke-width="1.4"/></svg>只读 · 凭据已脱敏
         </span>

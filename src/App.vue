@@ -44,10 +44,33 @@ function showToast(msg, ok = true) {
   toastTimer = setTimeout(() => { toast.show = false }, 3400)
 }
 
+const pollInterval = 5000      // 正常轮询间隔
+const retryInterval = 2000     // 断线后的重连间隔
+const connected = ref(true)    // 与中心节点的连接状态
+let pollTimer = null
+
 async function poll() {
   try {
     state.value = await api('/api/state')
-  } catch { /* 401 → 事件处理 */ }
+    if (!connected.value) showToast('已重新连接到中心节点')
+    connected.value = true
+  } catch (e) {
+    // 401 由 api.js 统一派发事件处理；网络类错误进入断线重连模式
+    if (e.message !== 'unauthorized') connected.value = false
+  } finally {
+    schedulePoll(connected.value ? pollInterval : retryInterval)
+  }
+}
+
+// 自适应轮询：正常 5s；断线后每 2s 快速重试，直到恢复连接
+function schedulePoll(ms) {
+  clearTimeout(pollTimer)
+  pollTimer = setTimeout(poll, ms)
+}
+
+// 页面重新可见时立即拉取一次，避免后台标签页休眠造成的数据滞后
+function onVisible() {
+  if (document.visibilityState === 'visible' && authed.value) poll()
 }
 
 // 手动刷新：触发后端立即全量采集一轮，再拉取最新状态（区别于 poll 只读缓存）
@@ -92,6 +115,7 @@ function onUnauthorized() {
 
 onMounted(async () => {
   window.addEventListener('gpuc:unauthorized', onUnauthorized)
+  document.addEventListener('visibilitychange', onVisible)
   try {
     const j = await api('/api/state')
     myRole.value = j.role || ''
@@ -99,12 +123,12 @@ onMounted(async () => {
   } catch {
     authed.value = false
   }
-  pollTimer = setInterval(poll, 5000)
+  schedulePoll(pollInterval)
 })
-let pollTimer
 onUnmounted(() => {
-  clearInterval(pollTimer)
+  clearTimeout(pollTimer)
   window.removeEventListener('gpuc:unauthorized', onUnauthorized)
+  document.removeEventListener('visibilitychange', onVisible)
 })
 </script>
 
@@ -138,6 +162,13 @@ onUnmounted(() => {
       </div>
       <button class="logout" :title="'当前登录：' + (state?.me || '')" @click="logout"><span v-if="state?.me" style="margin-right:6px">{{ state.me }}{{ effRole === 'user' ? ' · 普通用户' : '' }}</span>退出</button>
     </nav>
+
+    <!-- 断线提示：与中心节点失去连接时显示，自动重连 + 手动重试 -->
+    <div v-if="!connected" class="conn-banner">
+      <span class="dot off" style="width:8px;height:8px"></span>
+      <span>与中心节点连接已断开，正在自动重连（每 2 秒重试）…</span>
+      <button class="iact" @click="poll">立即重试</button>
+    </div>
 
     <KeepAlive>
       <DashboardView v-if="currentView === 'dash'" :state="state" :on-refresh="refreshAll" :refreshing="refreshing" :toast="showToast" />
