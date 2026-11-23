@@ -251,6 +251,10 @@ echo '@@END';
 // ---- Windows 采集：PowerShell 脚本经 -EncodedCommand 下发（base64/UTF-16LE，规避 cmd/PS 双层引号问题） ----
 
 const POLL_PS_WIN = `
+# 中文 Windows 默认 GBK 输出会乱码，强制 UTF-8（PS 自身输出 + 原生命令如 query user）
+chcp 65001 > $null
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 echo '@@GPU'
 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits 2>$null
 echo '@@PROC'
@@ -275,6 +279,21 @@ $du = $dt - [math]::Round($d.FreeSpace)
 '{0};{1};{2};{3};{4};{5}' -f $cl, $env:NUMBER_OF_PROCESSORS, $mt, $mu, $dt, $du
 echo '@@OS'
 '{0}|{1}|{2}' -f $os.Caption, $os.DisplayVersion, $os.Version
+echo '@@THERM'
+# 无 NVIDIA 卡时的替代指标：ACPI 热区温度（主板传感器，部分机型不暴露）；笔记本电池放电功率（台式机测不到）
+$tc = ''
+try {
+  $tz = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop
+  $t = ($tz | Measure-Object -Property CurrentTemperature -Maximum).Maximum
+  if ($t -and $t -gt 0) { $tc = [math]::Round($t / 10 - 273.15) }
+} catch {}
+$tc
+$pw = ''
+try {
+  $bs = Get-CimInstance -Namespace root/wmi -ClassName BatteryStatus -ErrorAction Stop | Select-Object -First 1
+  if ($bs -and $bs.DischargeRate) { $pw = [math]::Round($bs.DischargeRate / 1000, 1) }
+} catch {}
+$pw
 echo '@@WHO'
 query user 2>$null
 echo '@@END'
@@ -444,8 +463,16 @@ function parsePollWin(out) {
   const os_name = osParts[0] || ''
   const os_ver = osParts.slice(1).filter(Boolean).join(' · ')
 
+  // @@THERM：无 NVIDIA 卡机器的替代指标——ACPI 热区温度（°C）、电池放电功率（W，仅笔记本电池供电时有值）
+  const therm = (sections.THERM || []).map(s => s.trim())
+  const tRaw = therm[0] ? parseIntSafe(therm[0]) : 0
+  const pRaw = therm[1] ? parseFloatSafe(therm[1]) : 0
+  const cpu_temp = (tRaw > 0 && tRaw < 120) ? tRaw : null
+  const sys_power = pRaw > 0 ? pRaw : null
+
   return {
     gpus, procs, who, os_name, os_ver,
+    cpu_temp, sys_power,
     cpu: { load1: Math.round((v[0] || 0) * 100) / 100, cores, used_pct: cpuPct },
     mem: { total_b: memTot, used_b: memUsed, pct: memTot ? Math.round(memUsed * 100 / memTot) : 0 },
     disk: { total_b: diskTot, used_b: diskUsed, pct: diskTot ? Math.round(diskUsed * 100 / diskTot) : 0 }

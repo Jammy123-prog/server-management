@@ -124,7 +124,7 @@ function whoUnique(m) {
           </div>
 
           <template v-if="m.online">
-            <div class="gpu-block">
+            <div v-if="(m.gpus || []).length" class="gpu-block">
               <div class="gpu-title">
                 <span>{{ gpuOf(m).name || 'GPU' }}</span>
                 <span class="u">{{ gpuOf(m).util || 0 }}<small>% util</small></span>
@@ -136,6 +136,16 @@ function whoUnique(m) {
                 <span>功耗 <b>{{ gpuOf(m).power || '—' }} W</b></span>
               </div>
               <div class="mini-row"><span>显存</span><StatBar :value="memAvgPct(m)" tone="green" /><b>{{ memAvgPct(m) }}%</b></div>
+            </div>
+            <div v-else class="gpu-block">
+              <div class="gpu-title">
+                <span>未检测到 NVIDIA GPU</span>
+                <span class="u" v-if="m.cpu_temp">{{ m.cpu_temp }}<small>°C</small></span>
+              </div>
+              <div class="gmeta">
+                <span>温度 <b>{{ m.cpu_temp ? m.cpu_temp + ' °C（ACPI 主板传感器）' : '该机型未暴露温度传感器' }}</b></span>
+                <span>功耗 <b>{{ m.sys_power ? m.sys_power + ' W（电池放电）' : '台式机功耗需硬件支持，软件无法测量' }}</b></span>
+              </div>
             </div>
 
             <div class="sys3">
