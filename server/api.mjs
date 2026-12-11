@@ -116,9 +116,18 @@ function sshExec(machine, script, timeoutMs = 20000) {
  */
 function sshExecWithPassword(machine, password, script, timeoutMs = 40000) {
   return new Promise((resolve, reject) => {
-    const askpassPath = path.join(os.tmpdir(), `gpuc-askpass-${process.pid}-${Date.now()}`)
-    fs.writeFileSync(askpassPath, `#!/bin/sh\ncat <<'__GPUC_PW_EOF__'\n${password}\n__GPUC_PW_EOF__\n`, { mode: 0o700 })
-    const cleanup = () => { try { fs.unlinkSync(askpassPath) } catch {} }
+    const id = `gpuc-askpass-${process.pid}-${Date.now()}`
+    const isWin = process.platform === 'win32'
+    const askpassPath = isWin ? path.join(os.tmpdir(), `${id}.cmd`) : path.join(os.tmpdir(), id)
+    const pwPath = isWin ? path.join(os.tmpdir(), `${id}.pw`) : ''
+    if (isWin) {
+      // Windows 无法执行 sh 脚本：askpass 用 .cmd 脚本 + 密码数据文件（type 原样输出，特殊字符安全）
+      fs.writeFileSync(pwPath, `${password}\n`, { mode: 0o600 })
+      fs.writeFileSync(askpassPath, `@type "${pwPath}"\r\n`, { mode: 0o700 })
+    } else {
+      fs.writeFileSync(askpassPath, `#!/bin/sh\ncat <<'__GPUC_PW_EOF__'\n${password}\n__GPUC_PW_EOF__\n`, { mode: 0o700 })
+    }
+    const cleanup = () => { for (const f of [askpassPath, pwPath]) { if (f) { try { fs.unlinkSync(f) } catch {} } } }
     const args = [
       '-o', 'StrictHostKeyChecking=accept-new',
       '-o', 'ConnectTimeout=8',
