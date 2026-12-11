@@ -1241,6 +1241,11 @@ async function handleApi(req, res, url, body) {
             : '引导脚本未成功执行'
         throw new Error(why)
       }
+      // 公钥装在引导新建的 gpuops 账号下，采集必须切换为 gpuops 登录，否则仍会 Permission denied
+      m.ssh_user = 'gpuops'
+      const cm = CFG.machines.find(x => x.host === host)
+      if (cm) cm.ssh_user = 'gpuops'
+      saveConfig()
       state.usersCache.delete(host)
       pollMachine(host).catch(() => {})   // 引导成功，立即重新采集
       auditAdd('bootstrap', username, [host], true)
